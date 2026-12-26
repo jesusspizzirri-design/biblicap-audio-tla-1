@@ -1,0 +1,53 @@
+name: Generar audiolibro
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/gen.yml', '.github/gen.py']
+permissions:
+  contents: write
+jobs:
+  gen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
+          pip install -q kokoro-onnx num2words onnxruntime
+          wget -q https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.fp16.onnx
+          wget -q https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+      - name: Generar
+        run: |
+          N=$(echo "${{ github.event.repository.name }}" | sed 's/.*-//'); V=$(echo "${{ github.event.repository.name }}" | sed 's/^biblicap-audio-//; s/-[0-9]*$//')
+          echo "version $V parte $N"
+          for w in 0 1 2 3; do python .github/gen.py $V $N $(( ${{ matrix.shard }} * 4 + w )) 80 & done; wait
+          ls out/*.m4a | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audio-${{ matrix.shard }}
+          path: out
+          retention-days: 3
+          compression-level: 0
+  subir:
+    needs: gen
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: .
+          pattern: audio-*
+          merge-multiple: true
+      - name: Publicar
+        run: |
+          touch .nojekyll
+          echo '<!doctype html><meta http-equiv="refresh" content="0;url=https://biblicap.pages.dev">' > index.html
+          ls *.m4a | wc -l
+          git config user.name "Biblia"; git config user.email "biblia@users.noreply.github.com"
+          git add -A . ':!*.tmp.m4a' && git commit -qm "Audios" && git push
